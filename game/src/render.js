@@ -1,141 +1,263 @@
-// Drawing only: the world's state and the current screen in, pixels out. The 1280x720 playfield
-// is scaled to fit the window and centred, the margin filled with the backdrop colour. Flat
-// rectangles and circles, canvas text for the HUD and the panels. Text that holds a number is
-// rebuilt only when the number changes, so a frame allocates nothing.
-import { FIELD, FONT, LIVES, PALETTE } from './config.js';
-import { KIND_COIN } from './world.js';
+// DOM rendering: ladder tiles, HUD, screens. The canvas sea (water.js)
+// draws behind everything; this module publishes the ladder geometry so
+// the water surface lines up with the rungs.
 
-export const SCREEN_TITLE = 'title';
-export const SCREEN_PLAY = 'play';
-export const SCREEN_PAUSED = 'paused';
-export const SCREEN_OVER = 'over';
+import { DEPTHS } from './ladder.js';
+import { headroomSeconds, nextIsGolden, playerHeight, streakMultiplier } from './main.js';
 
-/** The panel's width; its height grows with its lines: room for the title, the lines and the prompt. */
-const PANEL = { width: 600, top: 134, line: 34, bottom: 70 };
-const LIFE_SIZE = 20;
-const LIFE_GAP = 8;
+export const STAGE_W = 1280;
+export const STAGE_H = 800;
+export const RUNG_H = 54;
+export const PLATFORM_Y = 706;
 
-function cachedLabel(prefix) {
-  let value = -1;
-  let text = '';
-  return function label(next) {
-    if (next !== value) {
-      value = next;
-      text = prefix + next;
-    }
-    return text;
+let els = null;
+
+export function buildDom() {
+  els = {
+    sea: document.getElementById('sea'),
+    score: document.getElementById('hud-score'),
+    total: document.getElementById('hud-total'),
+    streak: document.getElementById('hud-streak'),
+    par: document.getElementById('hud-par'),
+    hints: document.getElementById('hud-hints'),
+    depth: document.getElementById('hud-depth'),
+    meterFill: document.getElementById('meter-fill'),
+    meterLabel: document.getElementById('meter-label'),
+    message: document.getElementById('message'),
+    ladder: document.getElementById('ladder'),
+    targetWord: document.getElementById('target-word'),
+    campaign: document.getElementById('campaign-progress'),
+    best: document.getElementById('best-score'),
+    screens: {
+      title: document.getElementById('screen-title'),
+      win: document.getElementById('screen-win'),
+      over: document.getElementById('screen-over'),
+      champion: document.getElementById('screen-champion'),
+    },
+    winBody: document.getElementById('win-body'),
+    overBody: document.getElementById('over-body'),
+    championBody: document.getElementById('champion-body'),
+    playUi: document.getElementById('play-ui'),
   };
+  return els;
 }
 
-export function createRenderer(canvas) {
-  const context = canvas.getContext('2d');
-  const view = { scale: 1, x: 0, y: 0 };
-  const scoreLabel = cachedLabel('Score ');
-  const levelLabel = cachedLabel('Level ');
-  const finalLabel = cachedLabel('Score ');
-  const bestLabel = cachedLabel('Best ');
+export function seaCanvas() {
+  return els.sea;
+}
 
-  function resize() {
-    const ratio = window.devicePixelRatio || 1;
-    const width = Math.round(window.innerWidth * ratio);
-    const height = Math.round(window.innerHeight * ratio);
-    canvas.width = width;
-    canvas.height = height;
-    view.scale = Math.min(width / FIELD.width, height / FIELD.height);
-    view.x = (width - FIELD.width * view.scale) / 2;
-    view.y = (height - FIELD.height * view.scale) / 2;
-  }
-
-  const fonts = new Map();
-  function text(value, x, y, size, color, align) {
-    if (!fonts.has(size)) fonts.set(size, `${size}px ${FONT}`);
-    context.font = fonts.get(size);
-    context.fillStyle = color;
-    context.textAlign = align;
-    context.fillText(value, x, y);
-  }
-
-  function drawField(state) {
-    context.fillStyle = PALETTE.sky;
-    context.fillRect(0, 0, FIELD.width, FIELD.height);
-    context.fillStyle = PALETTE.ground;
-    context.fillRect(0, FIELD.groundY, FIELD.width, FIELD.height - FIELD.groundY);
-
-    const items = state.items;
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      if (!item.active) continue;
-      if (item.kind === KIND_COIN) {
-        context.fillStyle = PALETTE.coin;
-        context.beginPath();
-        context.arc(item.x + item.width / 2, item.y + item.height / 2, item.width / 2, 0, Math.PI * 2);
-        context.fill();
-      } else {
-        context.fillStyle = PALETTE.block;
-        context.fillRect(item.x, item.y, item.width, item.height);
-      }
+function tileRow(word, { kind = 'rung', current = null, target = null, focus = -1, golden = false } = {}) {
+  const row = document.createElement('div');
+  row.className = `rung ${kind}${golden ? ' golden' : ''}`;
+  const plank = document.createElement('div');
+  plank.className = 'plank';
+  row.appendChild(plank);
+  const tiles = document.createElement('div');
+  tiles.className = 'tiles';
+  for (let i = 0; i < word.length; i += 1) {
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+    tile.textContent = word[i].toUpperCase();
+    tile.dataset.index = String(i);
+    if (kind === 'draft') {
+      if (current && word[i] !== current[i]) tile.classList.add('changed');
+      if (i === focus) tile.classList.add('focused');
     }
-
-    const player = state.player;
-    // Blink while invulnerable after a hit: hidden on every other tenth of a second.
-    if (player.invulnerable === 0 || Math.floor(player.invulnerable * 10) % 2 === 1) {
-      context.fillStyle = PALETTE.player;
-      context.fillRect(player.x, player.y, player.width, player.height);
-    }
+    if (target && word[i] === target[i]) tile.classList.add('match');
+    tiles.appendChild(tile);
   }
-
-  function drawHud(state) {
-    context.textBaseline = 'top';
-    text(scoreLabel(state.score), 24, 20, 28, PALETTE.text, 'left');
-    text(levelLabel(state.level), FIELD.width / 2, 20, 28, PALETTE.text, 'center');
-    const firstLife = FIELD.width - 24 - LIVES * (LIFE_SIZE + LIFE_GAP) + LIFE_GAP;
-    text('Lives', firstLife - 12, 20, 28, PALETTE.text, 'right');
-    for (let life = 0; life < LIVES; life += 1) {
-      context.fillStyle = life < state.lives ? PALETTE.player : PALETTE.ground;
-      context.fillRect(firstLife + life * (LIFE_SIZE + LIFE_GAP), 24, LIFE_SIZE, LIFE_SIZE);
-    }
+  row.appendChild(tiles);
+  if (golden) {
+    const tag = document.createElement('div');
+    tag.className = 'golden-tag';
+    tag.textContent = 'GOLDEN +50';
+    row.appendChild(tag);
   }
+  return row;
+}
 
-  function drawPanel(title, lines, prompt) {
-    const height = PANEL.top + lines.length * PANEL.line + PANEL.bottom;
-    const x = (FIELD.width - PANEL.width) / 2;
-    const y = (FIELD.height - height) / 2;
-    context.fillStyle = PALETTE.panel;
-    context.fillRect(x, y, PANEL.width, height);
-    context.textBaseline = 'alphabetic';
-    text(title, FIELD.width / 2, y + 78, 48, PALETTE.text, 'center');
-    for (let index = 0; index < lines.length; index += 1) {
-      text(lines[index], FIELD.width / 2, y + PANEL.top + index * PANEL.line, 22, PALETTE.muted, 'center');
+let lastLadderSignature = '';
+
+function renderLadder(game) {
+  const round = game.round;
+  if (!round) {
+    if (lastLadderSignature !== '') {
+      els.ladder.innerHTML = '';
+      lastLadderSignature = '';
     }
-    text(prompt, FIELD.width / 2, y + height - 40, 24, PALETTE.coin, 'center');
+    return;
   }
+  // Rebuild tiles only when something visible changed; the frame loop calls
+  // renderGame 60x/s and rebuilding the DOM each time would break clicks.
+  const signature = [
+    round.ladder.join(','),
+    round.draft,
+    round.focus,
+    nextIsGolden(round) ? 'gold' : '',
+    game.screen,
+  ].join('|');
+  if (signature === lastLadderSignature) return;
+  lastLadderSignature = signature;
+  els.ladder.innerHTML = '';
+  const current = round.ladder[round.ladder.length - 1];
 
-  const TITLE_LINES = ['Dodge the red blocks. Catch the gold coins.', 'Move with ← → or A D.  Pause with P.', ''];
-  const PAUSED_LINES = ['The blocks will wait for you.'];
-  const OVER_LINES = ['', ''];
+  // Target plank at the top.
+  const targetRow = tileRow(round.target, { kind: 'target', target: round.target });
+  const targetLabel = document.createElement('div');
+  targetLabel.className = 'rung-label';
+  targetLabel.textContent = 'TARGET';
+  targetRow.appendChild(targetLabel);
+  els.ladder.appendChild(targetRow);
 
-  /** Paint one frame: the field, then the HUD or a panel for the screen the game is on. */
-  function draw(state, screen, best) {
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.fillStyle = PALETTE.backdrop;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-    drawField(state);
-    if (screen === SCREEN_TITLE) {
-      TITLE_LINES[2] = bestLabel(best);
-      drawPanel('Block Dodger', TITLE_LINES, 'Press Space or click to start');
-      return;
-    }
-    drawHud(state);
-    if (screen === SCREEN_PAUSED) drawPanel('Paused', PAUSED_LINES, 'Press P to resume');
-    else if (screen === SCREEN_OVER) {
-      OVER_LINES[0] = finalLabel(state.score);
-      OVER_LINES[1] = bestLabel(best);
-      drawPanel('Game over', OVER_LINES, 'Press Space or click to play again');
-    }
+  // Draft row (the rung being built), directly under the target when close,
+  // otherwise directly above the current top rung.
+  const draftRow = tileRow(round.draft, {
+    kind: 'draft',
+    current,
+    target: round.target,
+    focus: round.focus,
+    golden: nextIsGolden(round),
+  });
+  const draftLabel = document.createElement('div');
+  draftLabel.className = 'rung-label';
+  draftLabel.textContent = 'YOU';
+  draftRow.appendChild(draftLabel);
+
+  const words = round.ladder;
+  const MAX_ROWS = 9;
+  const rows = [];
+  if (words.length <= MAX_ROWS) {
+    for (let i = words.length - 1; i >= 0; i -= 1) rows.push(i);
+  } else {
+    for (let i = words.length - 1; i >= words.length - MAX_ROWS + 1; i -= 1) rows.push(i);
+    rows.push(-1); // ellipsis marker
+    rows.push(0);
   }
+  let draftPlaced = false;
+  for (const i of rows) {
+    if (i === -1) {
+      const gap = document.createElement('div');
+      gap.className = 'rung-gap';
+      gap.textContent = '⋮';
+      els.ladder.appendChild(gap);
+      continue;
+    }
+    if (!draftPlaced && i === words.length - 1) {
+      els.ladder.appendChild(draftRow);
+      draftPlaced = true;
+    }
+    const row = tileRow(words[i], {
+      kind: i === 0 ? 'start' : 'rung',
+      target: round.target,
+    });
+    if (i === 0) {
+      const label = document.createElement('div');
+      label.className = 'rung-label';
+      label.textContent = 'START';
+      row.appendChild(label);
+    }
+    els.ladder.appendChild(row);
+  }
+  if (!draftPlaced) els.ladder.appendChild(draftRow);
+}
 
-  resize();
-  window.addEventListener('resize', resize);
-  return { draw };
+function breakdownRows(b) {
+  const rows = [
+    ['Rungs climbed', `${b.rungsUsed} (par ${b.par})`, b.rungPoints],
+    ['Streak bonus', '', b.streakBonus],
+    ['Golden rungs', '', b.goldenBonus],
+    ['Lifebuoy hints', '', -b.hintCost],
+    ['Time bonus', '', b.timeBonus],
+    ['Perfect climb', b.perfectBonus ? 'in par!' : '', b.perfectBonus],
+  ];
+  return rows
+    .map(([label, note, pts]) => `<div class="bd-row"><span>${label}${note ? ` <em>${note}</em>` : ''}</span><strong>${pts >= 0 ? '+' : ''}${pts}</strong></div>`)
+    .join('') + `<div class="bd-row bd-total"><span>Round total</span><strong>${b.total}</strong></div>`;
+}
+
+function renderScreens(game) {
+  for (const [name, el] of Object.entries(els.screens)) {
+    el.style.display = game.screen === name ? 'flex' : 'none';
+  }
+  els.playUi.style.display = game.screen === 'title' ? 'none' : 'block';
+  if (game.screen === 'win' && game.round?.breakdown) {
+    const b = game.round.breakdown;
+    els.winBody.innerHTML = `
+      <h2>You reached ${game.round.target.toUpperCase()}!</h2>
+      <div class="bd">${breakdownRows(b)}</div>
+      <p class="screen-note">Campaign total: <strong>${game.totalScore}</strong> · Best: <strong>${game.bestScore}</strong></p>`;
+  }
+  if (game.screen === 'over' && game.round?.breakdown) {
+    const b = game.round.breakdown;
+    const path = (game.round.shortest ?? []).map((w) => w.toUpperCase()).join(' → ');
+    const built = game.round.ladder.map((w) => w.toUpperCase()).join(' → ');
+    els.overBody.innerHTML = `
+      <h2>The flood caught you at ${game.round.ladder[game.round.ladder.length - 1].toUpperCase()}</h2>
+      <div class="bd">${breakdownRows(b)}</div>
+      <p class="screen-note">Your climb: ${built}</p>
+      <p class="screen-note">A shortest path was: ${path}</p>
+      <p class="screen-note">Campaign total: <strong>${game.totalScore}</strong> · Best: <strong>${game.bestScore}</strong></p>`;
+  }
+  if (game.screen === 'champion') {
+    els.championBody.innerHTML = `
+      <h2>Ladderfall Champion!</h2>
+      <p class="screen-note">You out-climbed the flood at all three depths.</p>
+      <div class="bd"><div class="bd-row bd-total"><span>Campaign total</span><strong>${game.totalScore}</strong></div></div>
+      <p class="screen-note">Best score: <strong>${game.bestScore}</strong>. Endless mode awaits — the water only gets faster.</p>`;
+  }
+  els.best.textContent = `Best: ${game.bestScore}`;
+}
+
+function renderHud(game) {
+  const round = game.round;
+  if (!round) return;
+  els.score.textContent = String(round.score);
+  els.total.textContent = String(game.totalScore);
+  const mult = streakMultiplier(round.streak);
+  els.streak.textContent = round.streak > 1 ? `×${mult} (${round.streak} in a row)` : '—';
+  els.par.textContent = `${round.ladder.length - 1} / ${round.par}`;
+  els.hints.textContent = '●'.repeat(round.hintsLeft) || 'none';
+  els.depth.textContent = `${DEPTHS[round.length].name} · ${round.length} letters`;
+  els.targetWord.textContent = round.target.toUpperCase();
+  const head = headroomSeconds(game);
+  const danger = Math.min(1, Math.max(0, 1 - (playerHeight(round) - round.water) / 2.4));
+  els.meterFill.style.height = `${Math.round(danger * 100)}%`;
+  els.meterFill.style.background = danger > 0.75 ? '#ff5a4e' : danger > 0.45 ? '#ffb84e' : '#3ec6e0';
+  els.meterLabel.textContent = game.screen === 'play' ? `${head.toFixed(0)}s of air` : '';
+  const stages = ['Shallows', 'Rapids', 'Abyss'];
+  els.campaign.innerHTML = game.mode === 'campaign'
+    ? stages.map((name, i) => `<span class="stage${i < game.campaignStage ? ' done' : i === game.campaignStage ? ' current' : ''}">${name}</span>`).join('')
+    : `<span class="stage current">Endless · round ${game.endlessRound + 1}</span>`;
+}
+
+function renderMessage(game) {
+  if (!game.message) {
+    els.message.textContent = '';
+    els.message.className = 'message';
+    return;
+  }
+  els.message.textContent = game.message.text;
+  els.message.className = `message ${game.message.kind}`;
+}
+
+/** Water surface pixel Y + danger tint for the canvas. Water level 0 sits
+ * at the top of rung 0's row, so the surface reaches the player's tiles
+ * exactly when the game drowns them. */
+export function waterGeometry(game) {
+  const round = game.round;
+  if (!round) return { surfaceY: STAGE_H - 60, danger: 0 };
+  const surfaceY = PLATFORM_Y - (round.water + 1) * RUNG_H;
+  const danger = Math.min(1, Math.max(0, 1 - (playerHeight(round) - round.water) / 2.4));
+  return { surfaceY, danger };
+}
+
+export function renderGame(game) {
+  renderScreens(game);
+  if (game.round) {
+    renderLadder(game);
+    renderHud(game);
+  }
+  renderMessage(game);
+  const shaking = game.now < game.shakeUntil;
+  els.ladder.classList.toggle('shake', shaking);
 }

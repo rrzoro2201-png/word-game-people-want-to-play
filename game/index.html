@@ -1,19 +1,199 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Block Dodger</title>
+<title>Ladderfall — out-climb the flood, one letter at a time</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #11141b; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  /* Read aloud, never shown: the status line screen readers announce. */
-  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #04182c; overflow: hidden; font-family: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif; color: #eaf6ff; }
+  #stage { position: absolute; left: 50%; top: 50%; width: 1280px; height: 800px; transform-origin: center center; }
+  #sea { position: absolute; inset: 0; width: 1280px; height: 800px; }
+  .panel { background: rgba(4, 26, 44, 0.78); border: 1px solid rgba(140, 210, 255, 0.28); border-radius: 14px; padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.35); }
+  #hud-left { position: absolute; left: 18px; top: 18px; width: 286px; }
+  #hud-right { position: absolute; right: 18px; top: 18px; width: 286px; }
+  .logo-small { font-size: 26px; font-weight: 800; letter-spacing: 2px; color: #bfe9ff; }
+  .logo-small span { color: #ffd34e; }
+  .hud-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-top: 12px; }
+  .hud-item label { display: block; font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: #8fc3e8; }
+  .hud-item strong { font-size: 24px; color: #ffffff; }
+  .hud-item.wide { grid-column: 1 / -1; }
+  .hud-item.wide strong { font-size: 19px; }
+  #meter-wrap { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; }
+  #meter { width: 20px; height: 150px; border: 2px solid rgba(190,230,255,0.5); border-radius: 8px; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; background: rgba(0,0,0,0.25); }
+  #meter-fill { width: 100%; height: 0%; background: #3ec6e0; transition: height 0.2s linear; }
+  #meter-label { font-size: 15px; color: #bfe9ff; padding-bottom: 4px; }
+  #message { margin-top: 14px; min-height: 52px; font-size: 17px; line-height: 1.35; padding: 10px 12px; border-radius: 10px; background: rgba(10, 50, 80, 0.65); border: 1px solid rgba(140,210,255,0.2); }
+  #message.good { border-color: #43d17c; color: #c9ffe0; }
+  #message.bad { border-color: #ff5a4e; color: #ffd9d4; }
+  #message.gold { border-color: #ffd34e; color: #fff3c4; }
+  .btn-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 700; font-size: 15px; color: #06283f; background: linear-gradient(180deg, #7fe3ff, #2fb6dd); border: none; border-radius: 10px; padding: 10px 16px; cursor: pointer; box-shadow: 0 4px 0 #177a99, 0 8px 16px rgba(0,0,0,0.3); }
+  button:hover { filter: brightness(1.08); }
+  button:active { transform: translateY(2px); box-shadow: 0 2px 0 #177a99; }
+  button.secondary { background: linear-gradient(180deg, #ffe9a3, #ffc93e); box-shadow: 0 4px 0 #b98a14, 0 8px 16px rgba(0,0,0,0.3); }
+  button.ghost { background: rgba(20, 70, 110, 0.8); color: #d9f2ff; box-shadow: 0 4px 0 rgba(6,30,50,0.9); }
+  #hud-right h3 { font-size: 17px; letter-spacing: 1px; color: #ffd34e; margin-bottom: 8px; }
+  #hud-right p, #hud-right li { font-size: 14.5px; line-height: 1.45; color: #d9f2ff; }
+  #hud-right ul { margin: 6px 0 0 18px; }
+  .example { display: flex; align-items: center; gap: 6px; margin: 10px 0; flex-wrap: wrap; }
+  .mini-tile { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; background: #fdf6e3; color: #1c3550; font-weight: 800; font-size: 15px; border-radius: 5px; }
+  .mini-tile.changed { background: #ffd34e; }
+  .arrow { color: #8fc3e8; font-weight: 800; }
+  #campaign-progress { display: flex; gap: 6px; margin-top: 12px; }
+  .stage { font-size: 12.5px; font-weight: 700; padding: 5px 9px; border-radius: 999px; background: rgba(20,70,110,0.7); color: #9fd8ff; border: 1px solid rgba(140,210,255,0.3); }
+  .stage.current { background: #ffd34e; color: #4a3400; border-color: #ffd34e; }
+  .stage.done { background: #43d17c; color: #06351a; border-color: #43d17c; }
+  #ladder { position: absolute; left: 320px; width: 640px; top: 92px; height: 614px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+  .rung { position: relative; height: 54px; width: 420px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
+  .rung.target { margin-bottom: auto; }
+  .plank { position: absolute; bottom: 0; left: 0; right: 0; height: 13px; border-radius: 4px; background: linear-gradient(180deg, #a06a33, #6e451f); box-shadow: 0 3px 6px rgba(0,0,0,0.45); }
+  .rung.golden .plank { background: linear-gradient(180deg, #ffe27a, #d9a514); box-shadow: 0 0 18px rgba(255, 211, 78, 0.85); }
+  .rung.target .plank { background: linear-gradient(180deg, #37c8b4, #178a7a); box-shadow: 0 0 16px rgba(62, 220, 200, 0.6); }
+  .tiles { display: flex; gap: 6px; position: relative; z-index: 1; padding-bottom: 7px; }
+  .tile { width: 46px; height: 46px; display: flex; align-items: center; justify-content: center; background: #fdf6e3; color: #1c3550; font-size: 27px; font-weight: 800; border-radius: 8px; box-shadow: 0 3px 0 rgba(0,0,0,0.35); user-select: none; }
+  .tile.changed { background: #ffd34e; }
+  .tile.match { box-shadow: 0 3px 0 rgba(0,0,0,0.35), inset 0 -6px 0 #43d17c; }
+  .tile.focused { outline: 3px solid #3ec6e0; transform: scale(1.07); }
+  .rung.draft .tile { border: 2px dashed rgba(28, 53, 80, 0.55); cursor: pointer; }
+  .rung-label { position: absolute; right: -92px; bottom: 14px; font-size: 12px; font-weight: 800; letter-spacing: 2px; color: #9fd8ff; }
+  .rung.target .rung-label { color: #5ff0d8; }
+  .golden-tag { position: absolute; left: -118px; bottom: 12px; font-size: 12.5px; font-weight: 800; color: #4a3400; background: #ffd34e; padding: 4px 9px; border-radius: 999px; box-shadow: 0 0 12px rgba(255,211,78,0.7); }
+  .rung-gap { height: 30px; color: #9fd8ff; font-size: 22px; line-height: 30px; }
+  .shake { animation: shake 0.4s ease-in-out; }
+  @keyframes shake { 0%,100% { transform: translateX(0); } 20% { transform: translateX(-9px); } 40% { transform: translateX(8px); } 60% { transform: translateX(-6px); } 80% { transform: translateX(4px); } }
+  .screen { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(3, 18, 32, 0.45); z-index: 5; }
+  .screen-card { width: 660px; max-height: 760px; overflow: hidden; text-align: center; }
+  .screen-card h2 { font-size: 34px; margin-bottom: 12px; color: #ffffff; }
+  .screen-note { font-size: 16.5px; line-height: 1.5; color: #d9f2ff; margin-top: 10px; }
+  .bd { margin: 14px auto 6px; width: 420px; text-align: left; }
+  .bd-row { display: flex; justify-content: space-between; padding: 6px 10px; font-size: 16.5px; border-bottom: 1px solid rgba(140,210,255,0.18); }
+  .bd-row em { color: #ffd34e; font-style: normal; }
+  .bd-total { font-weight: 800; font-size: 19px; border-bottom: none; color: #ffd34e; }
+  .logo { font-size: 86px; font-weight: 900; letter-spacing: 4px; line-height: 1; background: linear-gradient(180deg, #d9f6ff, #3ec6e0 60%, #ffd34e); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; }
+  .tagline { font-size: 21px; color: #bfe9ff; margin-top: 8px; }
+  .howto { text-align: left; margin-top: 18px; background: rgba(10, 50, 80, 0.55); border: 1px solid rgba(140,210,255,0.22); border-radius: 12px; padding: 14px 18px; }
+  .howto h3 { color: #ffd34e; font-size: 17px; letter-spacing: 1px; margin-bottom: 6px; }
+  .howto p, .howto li { font-size: 15.5px; line-height: 1.5; color: #eaf6ff; }
+  .howto ul { margin: 6px 0 0 20px; }
+  .title-buttons { display: flex; gap: 10px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
+  .title-buttons button { font-size: 17px; padding: 12px 20px; }
+  #best-score { margin-top: 12px; font-size: 15px; color: #9fd8ff; }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Block Dodger: move the paddle left and right to dodge falling blocks and catch coins"></canvas>
-<p id="status" role="status" aria-live="polite"></p>
-<script type="module" src="./src/main.js"></script>
+<div id="stage">
+  <canvas id="sea" width="1280" height="800"></canvas>
+
+  <div id="play-ui">
+    <div id="hud-left" class="panel">
+      <div class="logo-small">LADDER<span>FALL</span></div>
+      <div class="hud-grid">
+        <div class="hud-item"><label>Score</label><strong id="hud-score">0</strong></div>
+        <div class="hud-item"><label>Total</label><strong id="hud-total">0</strong></div>
+        <div class="hud-item"><label>Streak</label><strong id="hud-streak">—</strong></div>
+        <div class="hud-item"><label>Rungs / Par</label><strong id="hud-par">0 / 0</strong></div>
+        <div class="hud-item wide"><label>Target word</label><strong id="target-word">—</strong></div>
+        <div class="hud-item wide"><label>Depth</label><strong id="hud-depth">—</strong></div>
+        <div class="hud-item wide"><label>Lifebuoys</label><strong id="hud-hints">●●●</strong></div>
+      </div>
+      <div id="meter-wrap">
+        <div id="meter"><div id="meter-fill"></div></div>
+        <div id="meter-label"></div>
+      </div>
+      <div id="message" class="message"></div>
+      <div class="btn-row">
+        <button id="btn-hint" class="secondary">Lifebuoy hint</button>
+        <button id="btn-restart" class="ghost">Restart</button>
+        <button id="btn-menu" class="ghost">Menu</button>
+        <button id="btn-mute" class="ghost">Sound: on</button>
+      </div>
+    </div>
+
+    <div id="ladder"></div>
+
+    <div id="hud-right" class="panel">
+      <h3>HOW TO PLAY</h3>
+      <p>Change <strong>one letter</strong> at a time to climb from the start word to the target. Each new word must be in the word list. The flood rises constantly — every rung pushes it down.</p>
+      <div class="example">
+        <span><span class="mini-tile">C</span><span class="mini-tile">A</span><span class="mini-tile">T</span></span><span class="arrow">→</span>
+        <span><span class="mini-tile">C</span><span class="mini-tile changed">O</span><span class="mini-tile">T</span></span><span class="arrow">→</span>
+        <span><span class="mini-tile changed">D</span><span class="mini-tile">O</span><span class="mini-tile">T</span></span><span class="arrow">→</span>
+        <span><span class="mini-tile">D</span><span class="mini-tile changed">O</span><span class="mini-tile changed">G</span></span>
+      </div>
+      <ul>
+        <li><strong>Golden rungs:</strong> land a J, Q, X or Z word for +50.</li>
+        <li><strong>Streaks:</strong> fast rungs multiply your points ×2, ×3.</li>
+        <li><strong>Par:</strong> finish in the fewest rungs for +100.</li>
+        <li>Letters already matching the target get a green underline.</li>
+        <li>Type a letter, or click a tile. Enter climbs.</li>
+      </ul>
+      <div id="campaign-progress"></div>
+    </div>
+  </div>
+
+  <div id="screen-title" class="screen">
+    <div class="screen-card panel">
+      <div class="logo">LADDERFALL</div>
+      <div class="tagline">Out-climb the flood, one letter at a time.</div>
+      <div class="howto">
+        <h3>HOW TO PLAY</h3>
+        <p>Climb a word ladder from the start word to the target word. Each rung changes <strong>exactly one letter</strong> and must be a real word. The water rises the whole time — every rung pushes it down, a wrong word lets it surge.</p>
+        <div class="example">
+          <span><span class="mini-tile">C</span><span class="mini-tile">A</span><span class="mini-tile">T</span></span><span class="arrow">→</span>
+          <span><span class="mini-tile">C</span><span class="mini-tile changed">O</span><span class="mini-tile">T</span></span><span class="arrow">→</span>
+          <span><span class="mini-tile changed">D</span><span class="mini-tile">O</span><span class="mini-tile">T</span></span><span class="arrow">→</span>
+          <span><span class="mini-tile">D</span><span class="mini-tile changed">O</span><span class="mini-tile changed">G</span></span>
+        </div>
+        <ul>
+          <li><strong>Golden rungs</strong> every 4th rung: a word with J, Q, X or Z scores +50.</li>
+          <li><strong>Streaks</strong> multiply points; finishing in <strong>par</strong> (fewest rungs) adds +100.</li>
+          <li><strong>Lifebuoys</strong> reveal a shortest-path word, 3 per round.</li>
+          <li>Win all three depths — Shallows (3), Rapids (4), Abyss (5) — to become champion.</li>
+        </ul>
+      </div>
+      <div class="title-buttons">
+        <button id="btn-campaign">Start Campaign</button>
+        <button id="btn-endless" class="secondary">Endless</button>
+        <button id="btn-depth-3" class="ghost">Shallows · 3</button>
+        <button id="btn-depth-4" class="ghost">Rapids · 4</button>
+        <button id="btn-depth-5" class="ghost">Abyss · 5</button>
+      </div>
+      <div id="best-score">Best: 0</div>
+    </div>
+  </div>
+
+  <div id="screen-win" class="screen">
+    <div class="screen-card panel">
+      <div id="win-body"></div>
+      <div class="title-buttons">
+        <button id="btn-next">Next climb</button>
+        <button id="btn-again" class="secondary">Play again</button>
+        <button id="btn-win-menu" class="ghost">Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="screen-over" class="screen">
+    <div class="screen-card panel">
+      <div id="over-body"></div>
+      <div class="title-buttons">
+        <button id="btn-over-retry">Try again</button>
+        <button id="btn-over-menu" class="ghost">Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="screen-champion" class="screen">
+    <div class="screen-card panel">
+      <div id="champion-body"></div>
+      <div class="title-buttons">
+        <button id="btn-champion-endless">Endless mode</button>
+        <button id="btn-champion-menu" class="ghost">Menu</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script type="module" src="./src/boot.js"></script>
 </body>
 </html>

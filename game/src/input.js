@@ -1,53 +1,75 @@
-// Keyboard and pointer input. Held keys give a steering direction; one-shot presses (start or
-// restart, pause) are queued as bit flags and taken once by the loop, so a press between two
-// frames is never lost and never counted twice.
+// Keyboard and mouse input: type to edit the draft rung, Enter to climb.
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
+import { moveFocus, resetDraft, setDraftLetter, submitDraft } from './main.js';
+import { soundClick, unlockAudio } from './audio.js';
+import { splash } from './water.js';
+import { PLATFORM_Y, RUNG_H } from './render.js';
 
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
+export function attachInput(game, { onChange }) {
+  const ladderEl = document.getElementById('ladder');
 
-export function createInput(target) {
-  let left = false;
-  let right = false;
-  let actions = 0;
+  function splashAtDraft() {
+    const round = game.round;
+    if (!round) return;
+    const x = 640;
+    const y = PLATFORM_Y - (round.ladder.length - 1) * RUNG_H - 10;
+    splash(x, y, 18);
+  }
 
   window.addEventListener('keydown', (event) => {
-    if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else return;
-    event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
-  window.addEventListener('blur', () => {
-    left = false;
-    right = false;
-  });
-  target.addEventListener('pointerdown', () => {
-    actions |= ACTION_CONFIRM;
+    unlockAudio();
+    if (game.screen !== 'play') return;
+    const round = game.round;
+    if (!round) return;
+    if (event.key === 'Enter') {
+      const result = submitDraft(game);
+      if (result?.ok) splashAtDraft();
+      onChange();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape') {
+      resetDraft(game);
+      onChange();
+      return;
+    }
+    if (event.key === 'ArrowLeft') {
+      moveFocus(game, -1);
+      onChange();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'ArrowRight') {
+      moveFocus(game, 1);
+      onChange();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Backspace') {
+      const current = round.ladder[round.ladder.length - 1];
+      const index = Math.max(0, round.focus - (round.draft[round.focus] === current[round.focus] ? 1 : 0));
+      setDraftLetter(game, index, current[index]);
+      round.focus = index;
+      onChange();
+      event.preventDefault();
+      return;
+    }
+    if (/^[a-zA-Z]$/.test(event.key)) {
+      setDraftLetter(game, round.focus, event.key.toLowerCase());
+      soundClick();
+      onChange();
+    }
   });
 
-  return {
-    /** -1 for left, 1 for right, 0 for neither or both. */
-    direction() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
-    },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
-    },
-  };
+  ladderEl.addEventListener('click', (event) => {
+    unlockAudio();
+    if (game.screen !== 'play' || !game.round) return;
+    const tile = event.target.closest('.tile');
+    if (!tile) return;
+    const row = tile.closest('.rung');
+    if (!row?.classList.contains('draft')) return;
+    game.round.focus = Number(tile.dataset.index);
+    soundClick();
+    onChange();
+  });
 }
